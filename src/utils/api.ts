@@ -27,6 +27,32 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
   }
 }
 
+const WORKSPACE_TIMEOUT_MS = 10000;
+const UPLOAD_TIMEOUT_MS = 45000;
+
+async function fetchBackend(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = WORKSPACE_TIMEOUT_MS,
+  treatNetworkErrorAsUnavailable = true,
+): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    if (treatNetworkErrorAsUnavailable) {
+      throw new BackendUnavailableError(
+        err instanceof Error ? err.message : 'Backend service is currently unreachable.',
+      );
+    }
+    throw new Error(
+      'Backend server (Render) abhi wake up ho raha hai ya unreachable hai — 30 sec baad dobara try karein.',
+    );
+  }
+}
+
 export async function backendUploadPhoto(
   idToken: string,
   dataUrl: string,
@@ -36,14 +62,19 @@ export async function backendUploadPhoto(
   if (!baseUrl) {
     throw new BackendUnavailableError('Backend API URL is not configured.');
   }
-  const res = await fetch(`${baseUrl}/api/photos/upload`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
+  const res = await fetchBackend(
+    `${baseUrl}/api/photos/upload`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ dataUrl, label }),
     },
-    body: JSON.stringify({ dataUrl, label }),
-  });
+    UPLOAD_TIMEOUT_MS,
+    false,
+  );
   if (!res.ok) {
     const msg = await parseErrorMessage(res, `Photo upload failed (${res.status}).`);
     if (res.status === 503) throw new BackendUnavailableError(msg);
@@ -58,7 +89,7 @@ export async function backendUploadPhoto(
 
 export async function backendLoadWorkspace(idToken: string): Promise<UserWorkspace> {
   const baseUrl = getApiBaseUrl();
-  const res = await fetch(`${baseUrl}/api/workspace`, {
+  const res = await fetchBackend(`${baseUrl}/api/workspace`, {
     headers: { Authorization: `Bearer ${idToken}` },
   });
   if (!res.ok) {
@@ -85,7 +116,7 @@ export async function backendLoadWorkspace(idToken: string): Promise<UserWorkspa
 export async function backendSaveCard(idToken: string, card: PassportCardData): Promise<void> {
   const baseUrl = getApiBaseUrl();
   const sanitized = sanitizeCardData(card);
-  const res = await fetch(`${baseUrl}/api/workspace/cards/${encodeURIComponent(sanitized.occasion)}`, {
+  const res = await fetchBackend(`${baseUrl}/api/workspace/cards/${encodeURIComponent(sanitized.occasion)}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -105,7 +136,7 @@ export async function backendSaveActiveOccasion(
   occasion: OccasionId,
 ): Promise<void> {
   const baseUrl = getApiBaseUrl();
-  const res = await fetch(`${baseUrl}/api/workspace/occasion`, {
+  const res = await fetchBackend(`${baseUrl}/api/workspace/occasion`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -126,7 +157,7 @@ export async function backendCreateShare(
 ): Promise<{ shareId: string; url: string }> {
   const baseUrl = getApiBaseUrl();
   const sanitized = sanitizeCardData(card);
-  const res = await fetch(`${baseUrl}/api/shares`, {
+  const res = await fetchBackend(`${baseUrl}/api/shares`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -148,7 +179,7 @@ export async function backendCreateShare(
 
 export async function backendLoadShare(shareId: string): Promise<PassportCardData | null> {
   const baseUrl = getApiBaseUrl();
-  const res = await fetch(`${baseUrl}/api/shares/${encodeURIComponent(shareId)}`);
+  const res = await fetchBackend(`${baseUrl}/api/shares/${encodeURIComponent(shareId)}`);
   if (res.status === 404) return null;
   if (!res.ok) {
     const msg = await parseErrorMessage(res, `Failed to load shared card (${res.status}).`);
