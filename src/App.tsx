@@ -122,6 +122,7 @@ export const App: React.FC = () => {
   const cloudSaveTimerRef = useRef<number | null>(null);
   const guestDismissedRef = useRef<boolean>(false);
   const loadedUidRef = useRef<string | null>(null);
+  const userEditedWhileLoadingRef = useRef<boolean>(false);
 
   const isSharedLink = Boolean(shareIdParam) || sharedCardFromHash !== null;
   const isSharedView = isSharedLink || previewAsRecipient;
@@ -197,14 +198,17 @@ export const App: React.FC = () => {
         setAuthModalOpen(false);
         if (!isSameUser) {
           loadedUidRef.current = fbUser.id;
+          userEditedWhileLoadingRef.current = false;
           void loadFirebaseWorkspace(fbUser.id)
             .then((ws) => {
               if (cancelled || loadedUidRef.current !== fbUser.id) return;
               setUserWorkspace(ws);
-              setData(
-                structuredClone(ws.cards[ws.activeOccasion] ?? PRESET_CARDS[ws.activeOccasion]),
-              );
-              setStep(0);
+              if (!userEditedWhileLoadingRef.current) {
+                setData(
+                  structuredClone(ws.cards[ws.activeOccasion] ?? PRESET_CARDS[ws.activeOccasion]),
+                );
+                setStep(0);
+              }
             })
             .catch(() => {
               // Keep default cards if Firestore database is offline
@@ -343,12 +347,14 @@ export const App: React.FC = () => {
   );
 
   const handleDataChange = (next: PassportCardData) => {
+    userEditedWhileLoadingRef.current = true;
     setData(next);
     persistCardForUser(next);
   };
 
   const handleSelectOccasion = (occasion: OccasionId) => {
     if (isSharedView) return;
+    userEditedWhileLoadingRef.current = true;
     const nextCard = structuredClone(userWorkspace.cards[occasion] ?? PRESET_CARDS[occasion]);
     setData(nextCard);
     setStep(0);
@@ -395,6 +401,7 @@ export const App: React.FC = () => {
     }
     if (isNewUid) {
       loadedUidRef.current = user.id;
+      userEditedWhileLoadingRef.current = false;
       setStep(0);
       setEditorOpen(false);
       setShareOpen(false);
@@ -402,9 +409,11 @@ export const App: React.FC = () => {
         .then((ws) => {
           if (loadedUidRef.current !== user.id) return;
           setUserWorkspace(ws);
-          setData(
-            structuredClone(ws.cards[ws.activeOccasion] ?? PRESET_CARDS[ws.activeOccasion]),
-          );
+          if (!userEditedWhileLoadingRef.current) {
+            setData(
+              structuredClone(ws.cards[ws.activeOccasion] ?? PRESET_CARDS[ws.activeOccasion]),
+            );
+          }
         })
         .catch(() => {});
     }
