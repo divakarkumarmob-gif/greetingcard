@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: greetingcard-backend
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FIREBASE_PROJECT_ID
+        value: gretting-card-a44d1
+      - key: ALLOWED_ORIGINS
+        value: https://gretting-card-a44d1.web.app,https://gretting-card-a44d1.firebaseapp.com
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: TG_BOT_TOKEN
+        sync: false
+      - key: TG_CHAT_ID
+        sync: false

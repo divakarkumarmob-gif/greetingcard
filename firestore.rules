@@ -1,0 +1,234 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// 1. Collection: users/{userId}
+//    Document ID: Firebase Auth UID (userId)
+//    Access: Private workspace metadata (owner read/write only)
+//    Fields:
+//      - uid: string (required, immutable, must equal userId)
+//      - activeOccasion: string (required, enum: 'love' | 'album' | 'new-year' | 'birthday' | 'friendship')
+//      - updatedAt: timestamp (required)
+//
+// 2. Collection: users/{userId}/cards/{occasion}
+//    Document ID: occasion ('love' | 'album' | 'new-year' | 'birthday' | 'friendship')
+//    Access: Private per-user saved greeting card documents (owner read/write only)
+//    Fields:
+//      - ownerUid: string (required, immutable, must equal userId)
+//      - occasion: string (required, immutable, must equal document ID {occasion})
+//      - card: map (required, PassportCardData schema with card.occasion == occasion)
+//      - updatedAt: timestamp (required)
+//
+// 3. Collection: sharedCards/{shareId}
+//    Document ID: shareId (matches ^[a-zA-Z0-9_-]{6,32}$)
+//    Access: Public single-document read via exact shareId (get only; list denied);
+//            authenticated create; owner-only update & delete.
+//    Fields:
+//      - ownerUid: string (required, immutable, must equal request.auth.uid on create)
+//      - occasion: string (required, enum: 'love' | 'album' | 'new-year' | 'birthday' | 'friendship')
+//      - card: map (required, PassportCardData schema with card.occasion == occasion)
+//      - createdAt: timestamp (required, immutable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidOccasion(occasion) {
+      return occasion is string &&
+        occasion in ['love', 'album', 'new-year', 'birthday', 'friendship'];
+    }
+
+    function isValidShareId(shareId) {
+      return shareId is string && shareId.matches('^[a-zA-Z0-9_-]{6,32}$');
+    }
+
+    // Validate photo value using prefix/size checks (no regex on large base64 payloads)
+    function isValidPhotoValue(val) {
+      return val is string && (
+        val.size() == 0 ||
+        (val.size() > 6 && val.size() <= 300 && val[0:6] == '/love/' && !val.matches('.*\\.\\..*')) ||
+        (val.size() > 8 && val.size() <= 2048 && (val[0:8] == 'https://' || val[0:7] == 'http://')) ||
+        (val.size() >= 24 && val.size() <= 750000 && val[0:11] == 'data:image/' && (
+          val[11:23] == 'jpeg;base64,' ||
+          val[11:22] == 'jpg;base64,' ||
+          val[11:22] == 'png;base64,' ||
+          val[11:23] == 'webp;base64,'
+        ))
+      );
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in both create and update)
+    // ===============================================================
+
+    function isValidCardMap(card, expectedOccasion) {
+      return card is map &&
+        card.keys().hasOnly([
+          'occasion', 'cover', 'identity', 'heroStat', 'marathon',
+          'highlights', 'rhythm', 'finale', 'gift', 'loveDetails'
+        ]) &&
+        card.keys().hasAll([
+          'occasion', 'cover', 'identity', 'heroStat', 'marathon',
+          'highlights', 'rhythm', 'finale', 'gift', 'loveDetails'
+        ]) &&
+        card.occasion == expectedOccasion &&
+        card.cover is map &&
+        card.cover.coverColor in ['cobalt', 'crimson', 'emerald', 'midnight', 'plum', 'rose'] &&
+        card.cover.iconType in ['spark', 'cake', 'heart', 'gift'] &&
+        card.identity is map &&
+        card.identity.recipientName is string && card.identity.recipientName.size() <= 80 &&
+        card.identity.senderName is string && card.identity.senderName.size() <= 80 &&
+        card.heroStat is map &&
+        card.marathon is map &&
+        card.highlights is map &&
+        card.rhythm is map &&
+        card.finale is map &&
+        card.gift is map &&
+        card.gift.secretTitle is string && card.gift.secretTitle.size() <= 120 &&
+        card.gift.secretMessage is string && card.gift.secretMessage.size() <= 1000 &&
+        card.loveDetails is map &&
+        card.loveDetails.coverStyle in ['sunset-couple', 'ribbon-lace', 'moonlit-bench', 'leather-heart'] &&
+        card.loveDetails.coverHeading is string && card.loveDetails.coverHeading.size() <= 80 &&
+        (!('senderPhoto' in card.loveDetails) || isValidPhotoValue(card.loveDetails.senderPhoto)) &&
+        (!('senderPhotoOpacity' in card.loveDetails) || (
+          card.loveDetails.senderPhotoOpacity is number &&
+          card.loveDetails.senderPhotoOpacity >= 0.08 &&
+          card.loveDetails.senderPhotoOpacity <= 0.45
+        )) &&
+        card.loveDetails.spreads is list &&
+        card.loveDetails.spreads.size() >= 1 &&
+        card.loveDetails.spreads.size() <= 12 &&
+        card.loveDetails.spreads[0] is map;
+    }
+
+    // Validate users/{userId} workspace metadata document
+    function isValidUserWorkspace(userId) {
+      let data = request.resource.data;
+      return hasOnlyAllowedFields(['uid', 'activeOccasion', 'updatedAt']) &&
+        hasRequiredFields(['uid', 'activeOccasion', 'updatedAt']) &&
+        data.uid is string &&
+        data.uid == userId &&
+        isValidOccasion(data.activeOccasion) &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validate users/{userId}/cards/{occasion} private saved card document
+    function isValidUserCard(userId, occasion) {
+      let data = request.resource.data;
+      return isValidOccasion(occasion) &&
+        hasOnlyAllowedFields(['ownerUid', 'occasion', 'card', 'updatedAt']) &&
+        hasRequiredFields(['ownerUid', 'occasion', 'card', 'updatedAt']) &&
+        data.ownerUid is string &&
+        data.ownerUid == userId &&
+        data.occasion is string &&
+        data.occasion == occasion &&
+        isValidCardMap(data.card, occasion) &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validate sharedCards/{shareId} public snapshot document
+    function isValidSharedCard(shareId) {
+      let data = request.resource.data;
+      return isValidShareId(shareId) &&
+        hasOnlyAllowedFields(['ownerUid', 'occasion', 'card', 'createdAt']) &&
+        hasRequiredFields(['ownerUid', 'occasion', 'card', 'createdAt']) &&
+        data.ownerUid is string &&
+        data.ownerUid == request.auth.uid &&
+        isValidOccasion(data.occasion) &&
+        isValidCardMap(data.card, data.occasion) &&
+        data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Private user workspace metadata
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        isValidUserWorkspace(userId);
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid']) &&
+        isValidUserWorkspace(userId);
+      allow delete: if isOwner(userId);
+
+      // 2. Private per-user saved greeting card documents (one per occasion)
+      match /cards/{occasion} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidUserCard(userId, occasion);
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['ownerUid', 'occasion']) &&
+          request.resource.data.ownerUid == resource.data.ownerUid &&
+          request.resource.data.occasion == resource.data.occasion &&
+          isValidUserCard(userId, occasion);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // 3. Publicly viewable shared greeting card snapshots (?id=<shareId>)
+    match /sharedCards/{shareId} {
+      // Exact document get allowed without auth for short-link recipients; listing denied to prevent scraping
+      allow get: if true;
+      allow list: if false;
+
+      allow create: if isAuthenticated() &&
+        isValidSharedCard(shareId);
+
+      allow update: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid &&
+        areImmutableFieldsUnchanged(['ownerUid', 'createdAt']) &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidSharedCard(shareId);
+
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid;
+    }
+
+    // 4. Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
