@@ -191,7 +191,7 @@ export async function backendLoadShare(shareId: string): Promise<PassportCardDat
   return data.card ? sanitizeCardData(data.card) : null;
 }
 
-const AI_TIMEOUT_MS = 35000;
+const AI_TIMEOUT_MS = 50000;
 
 export async function backendAiSuggest(
   idToken: string,

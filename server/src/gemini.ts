@@ -185,16 +185,22 @@ export function createDefaultGeminiRunner(apiKey: string): ModelRunner {
   const client = new GoogleGenAI({ apiKey });
   return {
     generateText: async ({ model, systemInstruction, prompt }) => {
-      const interaction = await client.interactions.create({
-        model,
-        system_instruction: systemInstruction,
-        input: prompt,
-        store: false,
-        generation_config: {
-          max_output_tokens: 700,
-          thinking_level: 'minimal',
+      const interaction = await client.interactions.create(
+        {
+          model,
+          system_instruction: systemInstruction,
+          input: prompt,
+          store: false,
+          generation_config: {
+            max_output_tokens: 700,
+            thinking_level: 'minimal',
+          },
         },
-      });
+        {
+          timeout_ms: 12000,
+          retries: { strategy: 'none' },
+        },
+      );
       const text = interaction.output_text?.trim();
       if (!text) {
         throw new Error(`Model ${model} returned empty output.`);
@@ -209,6 +215,8 @@ export function createGeminiAiService(
   customRunner?: ModelRunner,
 ): GeminiAiService {
   const isConfigured = () => Boolean(customRunner || config.geminiApiKey);
+  const modelCooldownUntil = new Map<string, number>();
+
   const getRunner = (): ModelRunner => {
     if (customRunner) return customRunner;
     if (!config.geminiApiKey) {
@@ -220,14 +228,27 @@ export function createGeminiAiService(
   const runWithFallback = async (systemInstruction: string, prompt: string) => {
     const runner = getRunner();
     const errors: string[] = [];
+    const now = Date.now();
 
-    for (const model of config.geminiModels) {
+    const readyModels = config.geminiModels.filter(
+      (m) => (modelCooldownUntil.get(m) ?? 0) <= now,
+    );
+    const orderedModels = readyModels.length > 0 ? readyModels : config.geminiModels;
+
+    for (const model of orderedModels) {
       try {
         const text = await runner.generateText({ model, systemInstruction, prompt });
+        modelCooldownUntil.delete(model);
         return { text, modelUsed: model };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Model request failed';
         errors.push(`${model}: ${msg}`);
+        const lower = msg.toLowerCase();
+        if (lower.includes('404') || lower.includes('not found') || lower.includes('not supported')) {
+          modelCooldownUntil.set(model, Date.now() + 15 * 60 * 1000);
+        } else if (lower.includes('429') || lower.includes('quota') || lower.includes('rate')) {
+          modelCooldownUntil.set(model, Date.now() + 60 * 1000);
+        }
       }
     }
 
