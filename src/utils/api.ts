@@ -1,4 +1,5 @@
 import { OccasionId, PassportCardData } from '../types/card';
+import { AiLanguage, RefineMood, SuggestMode } from '../data/aiPersonas';
 import { UserWorkspace } from './auth';
 import { sanitizeCardData } from './share';
 
@@ -188,4 +189,98 @@ export async function backendLoadShare(shareId: string): Promise<PassportCardDat
   }
   const data = (await res.json()) as { card?: unknown };
   return data.card ? sanitizeCardData(data.card) : null;
+}
+
+const AI_TIMEOUT_MS = 35000;
+
+export async function backendAiSuggest(
+  idToken: string,
+  params: {
+    occasion: OccasionId;
+    mode: SuggestMode;
+    language: AiLanguage;
+    recipientName?: string;
+    senderName?: string;
+    pageContext?: string;
+  },
+): Promise<{
+  suggestions: string[];
+  modelUsed: string;
+  personaName: string;
+  personaRole: string;
+}> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    throw new Error('Backend URL (VITE_API_BASE_URL) is not configured.');
+  }
+  const res = await fetchBackend(
+    `${baseUrl}/api/ai/suggest`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    },
+    AI_TIMEOUT_MS,
+    false,
+  );
+  if (!res.ok) {
+    const msg = await parseErrorMessage(res, `AI suggestion failed (${res.status}).`);
+    throw new Error(msg);
+  }
+  return (await res.json()) as {
+    suggestions: string[];
+    modelUsed: string;
+    personaName: string;
+    personaRole: string;
+  };
+}
+
+export async function backendAiRefine(
+  idToken: string,
+  params: {
+    occasion: OccasionId;
+    rawThought: string;
+    mood: RefineMood;
+    intensity: 1 | 2 | 3;
+    language: AiLanguage;
+    recipientName?: string;
+    senderName?: string;
+    previousOutput?: string;
+  },
+): Promise<{
+  text: string;
+  modelUsed: string;
+  personaName: string;
+  personaRole: string;
+}> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    throw new Error('Backend URL (VITE_API_BASE_URL) is not configured.');
+  }
+  const res = await fetchBackend(
+    `${baseUrl}/api/ai/refine`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    },
+    AI_TIMEOUT_MS,
+    false,
+  );
+  if (!res.ok) {
+    const msg = await parseErrorMessage(res, `AI refinement failed (${res.status}).`);
+    throw new Error(msg);
+  }
+  return (await res.json()) as {
+    text: string;
+    modelUsed: string;
+    personaName: string;
+    personaRole: string;
+  };
 }

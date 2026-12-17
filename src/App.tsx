@@ -13,6 +13,7 @@ import {
 import { AuthModal } from './components/AuthModal';
 import { ConfettiBurst } from './components/ConfettiBurst';
 import { CustomizerDrawer } from './components/CustomizerDrawer';
+import { FloatingAiAgent } from './components/FloatingAiAgent';
 import { GiftRevealModal } from './components/GiftRevealModal';
 import {
   PASSPORT_SPREAD_TITLES,
@@ -767,6 +768,15 @@ export const App: React.FC = () => {
               setAuthReason('');
               setAuthModalOpen(false);
             }}
+          />
+
+          <FloatingAiAgent
+            data={data}
+            isAuthenticated={Boolean(currentUser)}
+            editorOpen={editorOpen}
+            onRequireAuth={(reason) => openAuthPrompt(reason)}
+            onChange={handleDataChange}
+            onJumpToSpread={jumpToSpread}
           />
         </>
       )}

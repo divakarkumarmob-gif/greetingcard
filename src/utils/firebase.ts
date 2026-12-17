@@ -33,6 +33,8 @@ import { OccasionId, PassportCardData } from '../types/card';
 import { AuthUser, UserWorkspace } from './auth';
 import {
   BackendUnavailableError,
+  backendAiRefine,
+  backendAiSuggest,
   backendCreateShare,
   backendLoadShare,
   backendLoadWorkspace,
@@ -41,6 +43,7 @@ import {
   backendUploadPhoto,
   isBackendConfigured,
 } from './api';
+import { AiLanguage, RefineMood, SuggestMode } from '../data/aiPersonas';
 import { sanitizeCardData } from './share';
 
 const firebaseConfig = {
@@ -443,4 +446,30 @@ export async function loadSharedCardById(shareId: string): Promise<PassportCardD
   if (!snap.exists()) return null;
   const rawCard = snap.data()?.card;
   return rawCard ? sanitizeCardData(rawCard) : null;
+}
+
+export async function requestAiSuggestions(params: {
+  occasion: OccasionId;
+  mode: SuggestMode;
+  language: AiLanguage;
+  recipientName?: string;
+  senderName?: string;
+  pageContext?: string;
+}) {
+  const idToken = await getFirebaseIdToken();
+  return backendAiSuggest(idToken, params);
+}
+
+export async function requestAiRefine(params: {
+  occasion: OccasionId;
+  rawThought: string;
+  mood: RefineMood;
+  intensity: 1 | 2 | 3;
+  language: AiLanguage;
+  recipientName?: string;
+  senderName?: string;
+  previousOutput?: string;
+}) {
+  const idToken = await getFirebaseIdToken();
+  return backendAiRefine(idToken, params);
 }

@@ -15,6 +15,7 @@ import {
 import { OCCASION_META, DEFAULT_COMPLIMENTS, deriveInitials } from '../data/presets';
 import { uploadAuthenticatedPhoto } from '../utils/firebase';
 import { compressImageFile } from '../utils/image';
+import { PageAiAssistant } from './PageAiAssistant';
 
 interface CustomizerDrawerProps {
   open: boolean;
@@ -634,13 +635,27 @@ export const CustomizerDrawer: React.FC<CustomizerDrawerProps> = ({
                     )}
 
                     {sp.leftType === 'quote' && (
-                      <textarea
-                        className="field-textarea"
-                        rows={2}
-                        placeholder="Write a lovely romantic quote for the left page..."
-                        value={sp.leftText}
-                        onChange={(e) => updateSpreadItem(idx, { leftText: e.target.value })}
-                      />
+                      <>
+                        <textarea
+                          className="field-textarea"
+                          rows={2}
+                          placeholder="Write a lovely romantic quote for the left page..."
+                          value={sp.leftText}
+                          onChange={(e) => updateSpreadItem(idx, { leftText: e.target.value })}
+                        />
+                        <PageAiAssistant
+                          occasion={data.occasion}
+                          recipientName={data.identity.recipientName}
+                          senderName={data.identity.senderName}
+                          pageContext={sp.leftText || `Page ${idx + 1} Left Quote`}
+                          isAuthenticated={isAuthenticated}
+                          onRequireAuth={onRequireAuth}
+                          onPaste={(text) => {
+                            updateSpreadItem(idx, { leftText: text });
+                            onJumpToSpread(idx + 1, 'left');
+                          }}
+                        />
+                      </>
                     )}
 
                     {sp.leftType === 'photo' && (
@@ -651,6 +666,19 @@ export const CustomizerDrawer: React.FC<CustomizerDrawerProps> = ({
                           placeholder="Photo caption (optional)"
                           value={sp.leftText}
                           onChange={(e) => updateSpreadItem(idx, { leftText: e.target.value })}
+                        />
+                        <PageAiAssistant
+                          occasion={data.occasion}
+                          recipientName={data.identity.recipientName}
+                          senderName={data.identity.senderName}
+                          pageContext={sp.leftText || `Page ${idx + 1} Photo Caption`}
+                          isAuthenticated={isAuthenticated}
+                          onRequireAuth={onRequireAuth}
+                          defaultMode="caption"
+                          onPaste={(text) => {
+                            updateSpreadItem(idx, { leftText: text });
+                            onJumpToSpread(idx + 1, 'left');
+                          }}
                         />
                       </>
                     )}
@@ -675,6 +703,19 @@ export const CustomizerDrawer: React.FC<CustomizerDrawerProps> = ({
                       }
                       value={sp.rightText}
                       onChange={(e) => updateSpreadItem(idx, { rightText: e.target.value })}
+                    />
+                    <PageAiAssistant
+                      occasion={data.occasion}
+                      recipientName={data.identity.recipientName}
+                      senderName={data.identity.senderName}
+                      pageContext={sp.rightText || `Page ${idx + 1} Right Page`}
+                      isAuthenticated={isAuthenticated}
+                      onRequireAuth={onRequireAuth}
+                      defaultMode={isAlbum ? 'caption' : undefined}
+                      onPaste={(text) => {
+                        updateSpreadItem(idx, { rightText: text });
+                        onJumpToSpread(idx + 1, 'right');
+                      }}
                     />
                   </div>
                 ))}
@@ -1065,6 +1106,18 @@ export const CustomizerDrawer: React.FC<CustomizerDrawerProps> = ({
               rows={4}
               value={data.gift.secretMessage}
               onChange={(e) => updateGift({ secretMessage: e.target.value })}
+            />
+            <PageAiAssistant
+              occasion={data.occasion}
+              recipientName={data.identity.recipientName}
+              senderName={data.identity.senderName}
+              pageContext={data.gift.secretMessage || 'Secret Wax Seal Letter'}
+              isAuthenticated={isAuthenticated}
+              onRequireAuth={onRequireAuth}
+              onPaste={(text) => {
+                updateGift({ secretMessage: text });
+                onJumpToSpread(isNotebook ? data.loveDetails.spreads.length + 1 : 7, 'left');
+              }}
             />
 
             <label className="field-label">Date / Gift Promise</label>

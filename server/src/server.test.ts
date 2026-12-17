@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createBackendApp } from './app.js';
 import { AppConfig } from './config.js';
 import { FirebaseBackendServices, WorkspaceStore } from './firebaseAdmin.js';
+import { createGeminiAiService } from './gemini.js';
 import { OccasionId } from './sanitize.js';
 import { createTelegramStorageService } from './telegram.js';
 
@@ -97,7 +98,30 @@ test('Greeting Card backend API security, Telegram proxy, and workspace routes',
     tgBotToken: SECRET_BOT_TOKEN,
     tgChatId: '-1001234567890',
     tgApiBase: `http://127.0.0.1:${tgAddr.port}`,
+    geminiApiKey: '',
+    geminiModels: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
   };
+
+  const attemptedModels: string[] = [];
+  let capturedSystemInstruction = '';
+  const gemini = createGeminiAiService(config, {
+    generateText: async ({ model, systemInstruction, prompt }) => {
+      attemptedModels.push(model);
+      capturedSystemInstruction = systemInstruction;
+      // Simulate primary model (3.8-flash) failing -> seamless fallback to 3.6-flash!
+      if (model === 'gemini-3.8-flash') {
+        throw new Error('429 quota exceeded on 3.8-flash');
+      }
+      if (prompt.includes('Mann ki baat')) {
+        return 'Tumhare bina har shaam adhoori si lagti hai, meri har dua me sirf tumhara naam hota hai.';
+      }
+      return JSON.stringify([
+        'Chaand bhi sharma jaaye jab tum muskurati ho.',
+        'Tum sirf meri pasand nahi, meri har subah ki pehli dua ho.',
+        'Kya waqt thoda ruk sakta hai jab tum paas hoti ho?',
+      ]);
+    },
+  });
 
   const firebase: FirebaseBackendServices = {
     isAuthConfigured: () => true,
@@ -114,6 +138,7 @@ test('Greeting Card backend API security, Telegram proxy, and workspace routes',
     config,
     firebase,
     telegram: createTelegramStorageService(config),
+    gemini,
   });
 
   const apiServer = http.createServer(app);
@@ -135,6 +160,7 @@ test('Greeting Card backend API security, Telegram proxy, and workspace routes',
     telegramConfigured: true,
     firestoreAdminConfigured: true,
     authVerifierConfigured: true,
+    aiConfigured: true,
   });
 
   // 2. Unauthenticated requests must be rejected with 401
@@ -238,4 +264,62 @@ test('Greeting Card backend API security, Telegram proxy, and workspace routes',
 
   const badShareRes = await fetch(`${baseUrl}/api/shares/!!bad!!`);
   assert.equal(badShareRes.status, 400);
+
+  // 7. AI Writing Agent: auth required, model fallback (3.8-flash -> 3.6-flash), personas & fine-tune
+  const unauthAi = await fetch(`${baseUrl}/api/ai/suggest`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ occasion: 'love', mode: 'romantic' }),
+  });
+  assert.equal(unauthAi.status, 401);
+
+  const suggestRes = await fetch(`${baseUrl}/api/ai/suggest`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer valid-user-a-token',
+    },
+    body: JSON.stringify({
+      occasion: 'love',
+      mode: 'pickup',
+      language: 'hinglish',
+      recipientName: 'Ananya',
+    }),
+  });
+  assert.equal(suggestRes.status, 200);
+  const suggestJson = (await suggestRes.json()) as {
+    suggestions: string[];
+    modelUsed: string;
+    personaName: string;
+  };
+  assert.equal(suggestJson.suggestions.length, 3);
+  assert.equal(suggestJson.modelUsed, 'gemini-3.6-flash');
+  assert.ok(suggestJson.personaName.includes('Aarav'));
+  assert.ok(capturedSystemInstruction.includes('Aarav'));
+  assert.deepEqual(attemptedModels.slice(0, 2), ['gemini-3.8-flash', 'gemini-3.6-flash']);
+
+  const refineRes = await fetch(`${baseUrl}/api/ai/refine`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer valid-user-a-token',
+    },
+    body: JSON.stringify({
+      occasion: 'friendship',
+      rawThought: 'tu best dost h hamesha sath rehna',
+      mood: 'deep_emotional',
+      intensity: 3,
+      language: 'hinglish',
+    }),
+  });
+  assert.equal(refineRes.status, 200);
+  const refineJson = (await refineRes.json()) as {
+    text: string;
+    modelUsed: string;
+    personaName: string;
+  };
+  assert.ok(refineJson.text.length > 10);
+  assert.equal(refineJson.modelUsed, 'gemini-3.6-flash');
+  assert.ok(refineJson.personaName.includes('Kabir'));
+  assert.ok(capturedSystemInstruction.includes('Kabir'));
 });

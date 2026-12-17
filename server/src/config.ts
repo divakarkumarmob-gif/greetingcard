@@ -13,10 +13,24 @@ export interface AppConfig {
   tgBotToken: string;
   tgChatId: string;
   tgApiBase: string;
+  geminiApiKey: string;
+  geminiModels: string[];
 }
+
+const DEFAULT_GEMINI_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+];
 
 export function loadConfig(): AppConfig {
   const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const parsedModels = (process.env.GEMINI_MODELS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
@@ -32,5 +46,7 @@ export function loadConfig(): AppConfig {
     tgBotToken: (process.env.TG_BOT_TOKEN || '').trim(),
     tgChatId: (process.env.TG_CHAT_ID || '').trim(),
     tgApiBase: (process.env.TG_API_BASE || 'https://api.telegram.org').replace(/\/+$/, ''),
+    geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+    geminiModels: parsedModels.length > 0 ? parsedModels : DEFAULT_GEMINI_MODELS,
   };
 }

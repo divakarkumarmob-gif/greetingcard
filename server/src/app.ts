@@ -5,6 +5,12 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { AppConfig } from './config.js';
 import { FirebaseBackendServices, VerifiedUser } from './firebaseAdmin.js';
+import {
+  AiLanguage,
+  GeminiAiService,
+  RefineMood,
+  SuggestMode,
+} from './gemini.js';
 import { cleanCardPayload, isValidOccasion, VALID_SHARE_ID_RE } from './sanitize.js';
 import {
   parseImageDataUrl,
@@ -20,6 +26,7 @@ export interface ServerDependencies {
   config: AppConfig;
   firebase: FirebaseBackendServices;
   telegram: TelegramStorageService;
+  gemini: GeminiAiService;
 }
 
 function randomShareId(length = 8): string {
@@ -36,7 +43,7 @@ function resolvePublicBaseUrl(req: Request, configuredBase: string): string {
 }
 
 export function createBackendApp(deps: ServerDependencies) {
-  const { config, firebase, telegram } = deps;
+  const { config, firebase, telegram, gemini } = deps;
   const app = express();
 
   // Render sits behind a reverse proxy terminating TLS
@@ -76,6 +83,13 @@ export function createBackendApp(deps: ServerDependencies) {
     legacyHeaders: false,
   });
 
+  const aiLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 60,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+  });
+
   const jsonBodyLimit = express.json({ limit: '1mb' });
   const uploadJsonLimit = express.json({ limit: '12mb' });
 
@@ -100,6 +114,7 @@ export function createBackendApp(deps: ServerDependencies) {
       telegramConfigured: telegram.isConfigured(),
       firestoreAdminConfigured: firebase.workspaceStore.isConfigured(),
       authVerifierConfigured: firebase.isAuthConfigured(),
+      aiConfigured: gemini.isConfigured(),
     });
   });
 
@@ -271,6 +286,92 @@ export function createBackendApp(deps: ServerDependencies) {
       res.json({ shareId, card });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load shared card.' });
+    }
+  });
+
+  const VALID_SUGGEST_MODES = new Set<SuggestMode>(['romantic', 'pickup', 'shayari', 'caption', 'wishes']);
+  const VALID_REFINE_MOODS = new Set<RefineMood>([
+    'more_romantic',
+    'deep_emotional',
+    'flirty_pickup',
+    'poetic_shayari',
+    'playful_funny',
+    'short_sweet',
+  ]);
+  const VALID_LANGUAGES = new Set<AiLanguage>(['hinglish', 'english', 'hindi']);
+
+  app.post('/api/ai/suggest', aiLimiter, jsonBodyLimit, requireAuth, async (req, res) => {
+    if (!gemini.isConfigured()) {
+      res.status(503).json({
+        error: 'Gemini AI Agent is not configured on backend (missing GEMINI_API_KEY).',
+      });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const occasion = isValidOccasion(body.occasion) ? body.occasion : 'love';
+    const mode: SuggestMode = VALID_SUGGEST_MODES.has(body.mode as SuggestMode)
+      ? (body.mode as SuggestMode)
+      : 'romantic';
+    const language: AiLanguage = VALID_LANGUAGES.has(body.language as AiLanguage)
+      ? (body.language as AiLanguage)
+      : 'hinglish';
+
+    try {
+      const result = await gemini.suggestForPage({
+        occasion,
+        mode,
+        language,
+        recipientName: typeof body.recipientName === 'string' ? body.recipientName : undefined,
+        senderName: typeof body.senderName === 'string' ? body.senderName : undefined,
+        pageContext: typeof body.pageContext === 'string' ? body.pageContext : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'AI suggestion request failed.',
+      });
+    }
+  });
+
+  app.post('/api/ai/refine', aiLimiter, jsonBodyLimit, requireAuth, async (req, res) => {
+    if (!gemini.isConfigured()) {
+      res.status(503).json({
+        error: 'Gemini AI Agent is not configured on backend (missing GEMINI_API_KEY).',
+      });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawThought = typeof body.rawThought === 'string' ? body.rawThought.trim() : '';
+    if (!rawThought) {
+      res.status(400).json({ error: 'Please write your thought (mann ki baat) first.' });
+      return;
+    }
+    const occasion = isValidOccasion(body.occasion) ? body.occasion : 'love';
+    const mood: RefineMood = VALID_REFINE_MOODS.has(body.mood as RefineMood)
+      ? (body.mood as RefineMood)
+      : 'more_romantic';
+    const rawIntensity = Number(body.intensity);
+    const intensity: 1 | 2 | 3 = rawIntensity === 1 ? 1 : rawIntensity === 3 ? 3 : 2;
+    const language: AiLanguage = VALID_LANGUAGES.has(body.language as AiLanguage)
+      ? (body.language as AiLanguage)
+      : 'hinglish';
+
+    try {
+      const result = await gemini.refineThought({
+        occasion,
+        rawThought,
+        mood,
+        intensity,
+        language,
+        recipientName: typeof body.recipientName === 'string' ? body.recipientName : undefined,
+        senderName: typeof body.senderName === 'string' ? body.senderName : undefined,
+        previousOutput: typeof body.previousOutput === 'string' ? body.previousOutput : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'AI refinement request failed.',
+      });
     }
   });
 
